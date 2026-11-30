@@ -1,13 +1,13 @@
 # Nacos 2.5.5 + PostgreSQL: Linux binary and offline image bundles
 
-This distribution adds the PostgreSQL datasource plugin `2.5.5.1` and an architecture-specific Eclipse Temurin JRE 17 to the official Nacos `2.5.5` binary release. PostgreSQL is a separate service; neither the binary archive nor the image contains a database. These packages target Nacos 2.x, not Nacos 3.x.
+This distribution adds the PostgreSQL datasource plugin `2.5.5.2` and an architecture-specific Eclipse Temurin JRE 17 to the official Nacos `2.5.5` binary release. PostgreSQL is a separate service; neither the binary archive nor the image contains a database. These packages target Nacos 2.x, not Nacos 3.x.
 
 ## Release files
 
 | CPU | Binary distribution, including JRE | Offline Docker image |
 | --- | --- | --- |
-| x86_64 / amd64 | `nacos-postgresql-2.5.5.1-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.1-image-amd64.tar.gz` |
-| aarch64 / arm64 | `nacos-postgresql-2.5.5.1-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.1-image-arm64.tar.gz` |
+| x86_64 / amd64 | `nacos-postgresql-2.5.5.2-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.2-image-amd64.tar.gz` |
+| aarch64 / arm64 | `nacos-postgresql-2.5.5.2-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.2-image-arm64.tar.gz` |
 
 Use the package matching `uname -m`. The binaries require Linux with glibc and the normal Java runtime system libraries (`libstdc++6`, `zlib1g`, and CA certificates). The image provides them on Ubuntu 24.04. The archive is not an Alpine/musl, macOS, or Windows runtime. Native runners verify each architecture during the release process; inspect the release's verification report for the result of that particular build.
 
@@ -18,7 +18,7 @@ Verify downloaded files against the release's `SHA256SUMS` before use. Each bina
 Create a dedicated, empty database and a role that owns its schema, then import the included SQL once. For example, after extracting the archive:
 
 ```bash
-tar -xzf nacos-postgresql-2.5.5.1-linux-amd64.tar.gz
+tar -xzf nacos-postgresql-2.5.5.2-linux-amd64.tar.gz
 (cd nacos && sha256sum --check SHA256SUMS)
 PGHOST=postgres.example.internal PGPORT=5432 PGUSER=nacos PGDATABASE=nacos \
   psql --set=ON_ERROR_STOP=1 --file=nacos/conf/nacos-pg.sql
@@ -48,7 +48,7 @@ The process remains in the foreground and receives termination signals directly.
 On the matching CPU architecture:
 
 ```bash
-gzip -dc nacos-postgresql-2.5.5.1-image-amd64.tar.gz | docker load
+gzip -dc nacos-postgresql-2.5.5.2-image-amd64.tar.gz | docker load
 # Copy the included example, replace its connection values, and restrict access.
 cp nacos/conf/postgresql.env.example nacos-postgresql.env
 chmod 600 nacos-postgresql.env
@@ -58,7 +58,7 @@ docker run --detach --name nacos-postgresql \
   --publish 127.0.0.1:8848:8848 --publish 127.0.0.1:9848:9848 \
   --mount source=nacos-pg-data,target=/opt/nacos/data \
   --mount source=nacos-pg-logs,target=/opt/nacos/logs \
-  nacos-postgresql:2.5.5.1-amd64
+  nacos-postgresql:2.5.5.2-amd64
 
 docker logs --follow nacos-postgresql
 ```
@@ -92,18 +92,18 @@ Build and verify the shaded plugin first, then run from the repository root on L
 
 ```bash
 bash distribution/package.sh amd64 \
-  nacos-postgresql-datasource-plugin-ext/target/nacos-postgresql-datasource-plugin-ext-2.5.5.1-all.jar \
+  nacos-postgresql-datasource-plugin-ext/target/nacos-postgresql-datasource-plugin-ext-2.5.5.2-all.jar \
   nacos-postgresql-datasource-plugin-ext/src/main/resources/schema/nacos-pg.sql \
   "$PWD/out/amd64"
 
 docker build --platform linux/amd64 --build-arg TARGETARCH=amd64 \
   --file distribution/Dockerfile \
-  --tag nacos-postgresql:2.5.5.1-amd64 "$PWD/out/amd64"
+  --tag nacos-postgresql:2.5.5.2-amd64 "$PWD/out/amd64"
 
-docker save nacos-postgresql:2.5.5.1-amd64 | gzip -n \
-  > out/amd64/nacos-postgresql-2.5.5.1-image-amd64.tar.gz
+docker save nacos-postgresql:2.5.5.2-amd64 | gzip -n \
+  > out/amd64/nacos-postgresql-2.5.5.2-image-amd64.tar.gz
 ```
 
 For ARM64 use `arm64` and a native ARM64 runner for the image build and runtime tests. The package command itself can download either CPU's JRE without executing it. Its four positional arguments are architecture, shaded plugin JAR, schema SQL, and output directory. It creates `OUTPUT_DIR/nacos` plus the corresponding binary archive and refuses to overwrite an existing stage/archive. Keep that stage untouched for the Docker build; extract the tarball to a separate directory for testing so logs, data, and local configuration cannot leak into the image.
 
-Versions default to `NACOS_VERSION=2.5.5` and `PLUGIN_VERSION=2.5.5.1`. The Nacos archive is fetched from `alibaba/nacos` on GitHub. If GitHub supplies a SHA-256 asset digest it must match; when that metadata is absent, the bundle records its computed hash and `officialAssetDigestVerified=false`. The JRE is selected through the official [Adoptium API](https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=x64&heap_size=normal&image_type=jre&jvm_impl=hotspot&os=linux&vendor=eclipse); its official metadata checksum must match before extraction. Both architectures resolve the current GA JRE 17 separately and retain their exact resolved version and source hash, so later rebuilds may select a newer JRE. `SOURCE_DATE_EPOCH` controls archive timestamps; it does not pin upstream runtime selection or the Ubuntu base image. Packaging is not a substitute for native binary/image integration tests and independent downloaded-release verification.
+Versions default to `NACOS_VERSION=2.5.5` and `PLUGIN_VERSION=2.5.5.2`. The Nacos archive is fetched from `alibaba/nacos` on GitHub. If GitHub supplies a SHA-256 asset digest it must match; when that metadata is absent, the bundle records its computed hash and `officialAssetDigestVerified=false`. The JRE is selected through the official [Adoptium API](https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=x64&heap_size=normal&image_type=jre&jvm_impl=hotspot&os=linux&vendor=eclipse); its official metadata checksum must match before extraction. Both architectures resolve the current GA JRE 17 separately and retain their exact resolved version and source hash, so later rebuilds may select a newer JRE. `SOURCE_DATE_EPOCH` controls archive timestamps; it does not pin upstream runtime selection or the Ubuntu base image. Packaging is not a substitute for native binary/image integration tests and independent downloaded-release verification.

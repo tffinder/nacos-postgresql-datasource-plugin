@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.alibaba.nacos</groupId>
     <artifactId>nacos-postgresql-datasource-parent</artifactId>
-    <version>2.5.5.1</version>
+    <version>2.5.5.2</version>
     <packaging>pom</packaging>
     <name>Nacos PostgreSQL datasource plugin</name>
     <description>PostgreSQL datasource plugin adapted and tested for Nacos 2.5.5.</description>

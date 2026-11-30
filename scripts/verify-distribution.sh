@@ -42,7 +42,7 @@ if [ "$KIND" = binary ]; then
     test -x "$HOME_DIR/jre/bin/java"
     test -s "$HOME_DIR/bin/start-pg.sh"
     (cd "$HOME_DIR" && sha256sum --check --strict SHA256SUMS >/dev/null)
-    jq -e --arg arch "$ARCH" '.architecture == $arch and .nacosVersion == "2.5.5" and .pluginVersion == "2.5.5.1"' "$HOME_DIR/BUNDLE-METADATA.json" >/dev/null
+    jq -e --arg arch "$ARCH" '.architecture == $arch and .nacosVersion == "2.5.5" and .pluginVersion == "2.5.5.2"' "$HOME_DIR/BUNDLE-METADATA.json" >/dev/null
     case "$ARCH" in amd64) EXPECTED_MACHINE=62 ;; arm64) EXPECTED_MACHINE=183 ;; esac
     # ELF e_machine proves the runtime's ISA before executing it natively.
     ACTUAL_MACHINE="$(od -An -tu2 -j18 -N2 "$HOME_DIR/jre/bin/java" | tr -d '[:space:]')"
@@ -57,7 +57,7 @@ if [ "$KIND" = binary ]; then
     LOG_DIR="$HOME_DIR/logs"
 else
     if [ -f "$ARTIFACT" ]; then docker load --input "$ARTIFACT"; fi
-    IMAGE_TAG="${VERIFY_IMAGE_TAG:-nacos-postgresql:2.5.5.1-$ARCH}"
+    IMAGE_TAG="${VERIFY_IMAGE_TAG:-nacos-postgresql:2.5.5.2-$ARCH}"
     if [ ! -f "$ARTIFACT" ]; then IMAGE_TAG="$ARTIFACT"; fi
     [ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE_TAG")" = "$ARCH" ]
     CONTAINER="nacos-pg-$ARCH-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"

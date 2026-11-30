@@ -113,8 +113,10 @@ public class HistoryConfigInfoMapperByPostgresql extends AbstractMapper implemen
 
     @Override
     public MapperResult removeConfigHistory(MapperContext context) {
-        String sql = "WITH temp_table as (SELECT id FROM his_config_info WHERE gmt_modified < ? LIMIT ? ) "
-                + "DELETE FROM his_config_info WHERE id in (SELECT id FROM temp_table) ";
+        // id is the configuration id shared by many history rows; nid is the history primary key.
+        String sql = "WITH expired AS (SELECT nid FROM his_config_info WHERE gmt_modified < ? "
+                + "ORDER BY gmt_modified, nid LIMIT ?) "
+                + "DELETE FROM his_config_info WHERE nid IN (SELECT nid FROM expired)";
         return new MapperResult(sql, CollectionUtils.list(context.getWhereParameter(FieldConstant.START_TIME),
                 context.getWhereParameter(FieldConstant.LIMIT_SIZE)));
     }

@@ -6,6 +6,8 @@ A standalone PostgreSQL datasource plugin for **Nacos Server 2.5.5**. The `all` 
 
 [中文说明](README.zh-CN.md)
 
+Use **2.5.5.2 or later** for the history-retention fix. Version 2.5.5.1 is superseded: its inherited cleanup query could delete unexpired history sharing a configuration id with expired rows, including creation histories across different configurations (`id=0`). The patch uses each history row's unique `nid`, preserves the cutoff boundary and obeys the requested batch limit.
+
 ## Compatibility
 
 | Component | Verified version |
@@ -26,17 +28,18 @@ The upstream 2.5.x.1 source was not sufficient for a reproducible Nacos 2.5.5 in
 - Base configuration search restores its missing `group_id LIKE ?` placeholder.
 - `NEED_CONTENT=false` really omits `content`; stable `ORDER BY id` is used for offset pagination.
 - History list SQL returns `ext_info`, `publish_type` and `gray_name`, required by Nacos 2.5.5's `HISTORY_ROW_MAPPER`. All history reads normalize legacy `CHAR(10)` operation codes, and next-history queries filter the requested gray name.
+- History cleanup deletes only expired primary keys (`nid`) in deterministic bounded batches; recent and cutoff-boundary rows for the same configuration remain intact.
 - Group-capacity SQL uses PostgreSQL quoting and dialect pagination; tag pagination has deterministic ordering.
 - The schema contains no `DROP TABLE` statements.
 
 ## Bundled Nacos binaries and offline images
 
-The [v2.5.5.1 Release](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases/tag/v2.5.5.1) includes these complete community bundles:
+The [v2.5.5.2 Release](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases/tag/v2.5.5.2) includes these complete community bundles:
 
 | CPU | Linux binary archive (Java 17 included) | Docker offline image (`docker load`) |
 | --- | --- | --- |
-| amd64 / x86_64 | `nacos-postgresql-2.5.5.1-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.1-image-amd64.tar.gz` |
-| arm64 / aarch64 | `nacos-postgresql-2.5.5.1-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.1-image-arm64.tar.gz` |
+| amd64 / x86_64 | `nacos-postgresql-2.5.5.2-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.2-image-amd64.tar.gz` |
+| arm64 / aarch64 | `nacos-postgresql-2.5.5.2-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.2-image-arm64.tar.gz` |
 
 Each contains official Nacos 2.5.5, this PostgreSQL plugin, its schema and an architecture-specific Eclipse Temurin JRE 17. PostgreSQL runs separately. Download `SHA256SUMS` and verify the files before extraction or `docker load`. The binary runs on Linux with glibc; it requires no separately installed Java. Native amd64 and arm64 runners test the binaries and images, then re-download the Release assets and test them again before publication. The package metadata records upstream URLs, versions and SHA-256 values.
 
@@ -44,7 +47,7 @@ See [distribution setup and startup instructions](distribution/README.md) for da
 
 ## Install
 
-1. Download `nacos-postgresql-datasource-plugin-ext-2.5.5.1-all.jar` and `nacos-pg.sql` from the [Releases page](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases). Verify the SHA-256 checksum.
+1. Download `nacos-postgresql-datasource-plugin-ext-2.5.5.2-all.jar` and `nacos-pg.sql` from the [Releases page](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases). Verify the SHA-256 checksum.
 2. **New database only:** create a dedicated database and run `nacos-pg.sql` as a database owner. The script fails if tables already exist. Never run a fresh-install script on a populated production database.
 3. Copy the `all` JAR to `${nacos.home}/plugins/`. Do not add a second PostgreSQL driver or another PostgreSQL mapper plugin.
 4. In `conf/application.properties`, configure your database (the password is only an example):

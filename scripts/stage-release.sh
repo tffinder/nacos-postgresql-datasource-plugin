@@ -30,10 +30,18 @@ SHA256SUMS covers all assets; the per-architecture BUNDLE-METADATA JSON records
 upstream sources, SHA-256 values and runtime versions. Nacos/Java license files are
 retained in the archives. This is a community bundle, not an official Nacos release.
 
+Release $PLUGIN_VERSION supersedes 2.5.5.1. It fixes inherited history cleanup
+that could delete recent history sharing a configuration id with expired rows,
+including unrelated configurations whose INSERT histories share id=0.
+Cleanup now uses unique history keys (nid), a strict cutoff and bounded batches.
+
 Publication gates:
 
 - Maven clean verify uses a real embedded PostgreSQL, including legacy CHAR(10)
   and fresh VARCHAR(10) history operation types, projections and gray filtering.
+  Retention tests cover old/recent histories sharing one configuration id,
+  unrelated configurations sharing INSERT id=0, the exact cutoff boundary,
+  zero/one/multiple-row limits and repeated cleanup.
 - Official Nacos $NACOS_VERSION runs with PostgreSQL 16 and the built plugin.
 - The binary and image are tested separately on native amd64 and arm64 runners.
 - Each suite verifies readiness, exact formal CRUD content, beta publication and

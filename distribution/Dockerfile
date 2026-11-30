@@ -3,7 +3,7 @@
 FROM ubuntu:24.04
 ARG TARGETARCH
 ARG NACOS_VERSION=2.5.5
-ARG PLUGIN_VERSION=2.5.5.1
+ARG PLUGIN_VERSION=2.5.5.2
 LABEL org.opencontainers.image.title="Nacos with PostgreSQL datasource plugin" \
       org.opencontainers.image.description="Nacos 2.x, PostgreSQL datasource SPI plugin, Eclipse Temurin JRE 17; external PostgreSQL required" \
       org.opencontainers.image.version="${PLUGIN_VERSION}" \

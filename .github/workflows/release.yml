@@ -8,7 +8,7 @@ on:
       tag:
         description: Release tag (must match the plugin version)
         required: true
-        default: v2.5.5.1
+        default: v2.5.5.2
         type: string
 
 permissions:
@@ -20,8 +20,8 @@ concurrency:
 
 env:
   NACOS_VERSION: '2.5.5'
-  PLUGIN_VERSION: '2.5.5.1'
-  ARTIFACT_NAME: nacos-postgresql-datasource-plugin-ext-2.5.5.1-all.jar
+  PLUGIN_VERSION: '2.5.5.2'
+  ARTIFACT_NAME: nacos-postgresql-datasource-plugin-ext-2.5.5.2-all.jar
   SCHEMA_PATH: nacos-postgresql-datasource-plugin-ext/src/main/resources/schema/nacos-pg.sql
 
 jobs:

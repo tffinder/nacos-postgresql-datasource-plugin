@@ -139,6 +139,64 @@ class HistoryConfigInfoMapperIntegrationTest {
         assertHistoryRows(mapper.getNextHistoryInfo(nextGray), true, "U");
     }
 
+    @ParameterizedTest(name = "history cleanup preserves retention and batch limits with {0}")
+    @ValueSource(strings = {"CHAR(10)", "VARCHAR(10)"})
+    void cleanupDeletesOnlyExpiredHistoryPrimaryKeys(String operationColumnType) throws Exception {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("TRUNCATE his_config_info");
+            statement.execute("ALTER TABLE his_config_info ALTER COLUMN op_type TYPE " + operationColumnType);
+        }
+        HistoryConfigInfoMapperByPostgresql mapper = new HistoryConfigInfoMapperByPostgresql();
+        // Old, boundary and recent histories deliberately share the same configuration id.
+        for (long nid = 1; nid <= 5; nid++) {
+            insertHistory(mapper, nid, 100L, "U", "formal", "");
+        }
+        insertHistory(mapper, 6L, 200L, "U", "formal", "");
+        // Nacos also writes id=0 for INSERT histories of unrelated configurations.
+        insertHistory(mapper, 7L, 0L, "I", "formal", "");
+        insertHistory(mapper, 8L, 0L, "I", "formal", "");
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("UPDATE his_config_info SET data_id = 'different-config.properties' WHERE nid = 8");
+            statement.execute("UPDATE his_config_info SET gmt_modified = TIMESTAMP '2026-01-02 12:00:00' WHERE nid = 4");
+            statement.execute("UPDATE his_config_info SET gmt_modified = TIMESTAMP '2026-01-03 12:00:00' WHERE nid IN (5,6,8)");
+        }
+        MapperContext cleanup = new MapperContext();
+        cleanup.putWhereParameter(FieldConstant.START_TIME, Timestamp.valueOf("2026-01-02 12:00:00"));
+        cleanup.putWhereParameter(FieldConstant.LIMIT_SIZE, 1);
+        assertEquals(1, executeCleanup(mapper, cleanup));
+        assertRemainingHistory(2, 3, 4, 5, 6, 7, 8);
+
+        cleanup.putWhereParameter(FieldConstant.LIMIT_SIZE, 0);
+        assertEquals(0, executeCleanup(mapper, cleanup));
+        assertRemainingHistory(2, 3, 4, 5, 6, 7, 8);
+        cleanup.putWhereParameter(FieldConstant.LIMIT_SIZE, 2);
+        assertEquals(2, executeCleanup(mapper, cleanup));
+        assertRemainingHistory(4, 5, 6, 7, 8);
+        assertEquals(1, executeCleanup(mapper, cleanup));
+        assertRemainingHistory(4, 5, 6, 8);
+        assertEquals(0, executeCleanup(mapper, cleanup));
+        assertRemainingHistory(4, 5, 6, 8);
+    }
+
+    private static int executeCleanup(HistoryConfigInfoMapperByPostgresql mapper, MapperContext context)
+            throws SQLException {
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = prepare(connection, mapper.removeConfigHistory(context))) {
+            return statement.executeUpdate();
+        }
+    }
+
+    private static void assertRemainingHistory(long... nids) throws SQLException {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT nid FROM his_config_info ORDER BY nid")) {
+            for (long nid : nids) {
+                assertTrue(rows.next());
+                assertEquals(nid, rows.getLong("nid"));
+            }
+            assertFalse(rows.next());
+        }
+    }
+
     private static MapperContext historyContext(int offset, int pageSize) {
         MapperContext context = new MapperContext(offset, pageSize);
         context.putWhereParameter(FieldConstant.DATA_ID, DATA_ID);

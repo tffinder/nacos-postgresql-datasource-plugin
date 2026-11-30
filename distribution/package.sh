@@ -19,7 +19,7 @@ PLUGIN_JAR=$2
 SCHEMA_SQL=$3
 OUTPUT_DIR=$4
 NACOS_VERSION=${NACOS_VERSION:-2.5.5}
-PLUGIN_VERSION=${PLUGIN_VERSION:-2.5.5.1}
+PLUGIN_VERSION=${PLUGIN_VERSION:-2.5.5.2}
 [[ "$NACOS_VERSION" =~ ^2\.[0-9]+\.[0-9]+$ ]] || fail 'NACOS_VERSION must be a Nacos 2.x release version.'
 [[ "$PLUGIN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Invalid PLUGIN_VERSION.'
 for tool in gh curl jq tar unzip sha256sum install mktemp; do

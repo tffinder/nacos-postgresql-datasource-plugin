@@ -4,6 +4,8 @@
 
 [English documentation](README.md)
 
+请使用**2.5.5.2或更高版本**。2.5.5.1已被替代：旧版继承的历史清理SQL可能连带删除同一配置尚未过期的历史，以及不同配置共享`id=0`的新增历史。补丁改为按历史主键`nid`清理，保留截止时刻及之后的记录，并严格遵守每批删除上限。
+
 ## 适配范围
 
 | 组件 | 版本 |
@@ -20,17 +22,18 @@
 - 直接使用 Nacos 2.5.5 公开 SPI，不再依赖 Maven Central 工件中不存在的 MySQL Mapper 实现类，也不再要求先构建整套 Nacos。
 - 修复灰度配置导出中的MySQL分页语法，补齐历史记录`ext_info`、`publish_type`、`gray_name`字段；所有历史读取统一去除旧库`CHAR(10)`操作码的补空格，并修复下一条历史记录的灰度名称筛选。
 - 修复配置模糊搜索中缺失的 `group_id LIKE ?` 占位符，正确处理 `NEED_CONTENT=false`。
+- 历史清理按唯一主键`nid`执行确定顺序的限量删除，同一配置尚未过期及恰好位于截止时刻的历史不会被连带删除。
 - 为偏移分页增加稳定排序，修正容量表及标签查询的 PostgreSQL 语法。
 - 建库脚本不包含 `DROP TABLE`，已有同名表时会失败而不是清除数据。
 
 ## 内置PG插件的Nacos二进制包与离线镜像
 
-[v2.5.5.1 Release](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases/tag/v2.5.5.1)同时提供以下完整发行包：
+[v2.5.5.2 Release](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases/tag/v2.5.5.2)同时提供以下完整发行包：
 
 | 架构 | Linux二进制包（内置Java 17） | Docker离线镜像（使用`docker load`导入） |
 | --- | --- | --- |
-| amd64 / x86_64 | `nacos-postgresql-2.5.5.1-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.1-image-amd64.tar.gz` |
-| arm64 / aarch64 | `nacos-postgresql-2.5.5.1-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.1-image-arm64.tar.gz` |
+| amd64 / x86_64 | `nacos-postgresql-2.5.5.2-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.2-image-amd64.tar.gz` |
+| arm64 / aarch64 | `nacos-postgresql-2.5.5.2-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.2-image-arm64.tar.gz` |
 
 均内置官方Nacos 2.5.5、本项目PG插件、建库SQL及对应架构的Eclipse Temurin JRE 17，PostgreSQL使用外部数据库。下载后先验证`SHA256SUMS`；二进制包适用于使用glibc的Linux，解压后无需另装Java。两个架构在各自原生runner上分别完成二进制和镜像测试，上传后再下载实际Release附件复验，通过后公开发布。来源、运行时版本和校验值记录在每个架构的元数据JSON中。
 
@@ -38,7 +41,7 @@
 
 ## 安装
 
-1. 从 [Releases](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases) 下载 `nacos-postgresql-datasource-plugin-ext-2.5.5.1-all.jar`、`nacos-pg.sql` 和 `SHA256SUMS`，并验证校验和。
+1. 从 [Releases](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases) 下载 `nacos-postgresql-datasource-plugin-ext-2.5.5.2-all.jar`、`nacos-pg.sql` 和 `SHA256SUMS`，并验证校验和。
 2. **仅限全新的空数据库**：用数据库所有者执行 `nacos-pg.sql`。已有表时脚本会报错；不要在生产数据库上执行全新安装脚本。
 3. 将 `all` JAR 放入 `${nacos.home}/plugins/`，不要同时放另一个 PostgreSQL 驱动或 PostgreSQL Mapper 插件。
 4. 修改 `conf/application.properties`：
