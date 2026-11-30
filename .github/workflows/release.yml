@@ -1,13 +1,12 @@
-name: Test, release, and verify Nacos PostgreSQL plugin
+name: Build, test, release and recheck Nacos PostgreSQL
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to create (must start with v)'
+        description: Release tag (must match the plugin version)
         required: true
         default: v2.5.5.1
         type: string
@@ -15,20 +14,23 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: nacos-postgresql-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 env:
   NACOS_VERSION: '2.5.5'
+  PLUGIN_VERSION: '2.5.5.1'
   ARTIFACT_NAME: nacos-postgresql-datasource-plugin-ext-2.5.5.1-all.jar
-  SCHEMA_NAME: nacos-pg.sql
   SCHEMA_PATH: nacos-postgresql-datasource-plugin-ext/src/main/resources/schema/nacos-pg.sql
 
 jobs:
-  test-and-build:
-    name: Build, end-to-end test, and release
+  build:
+    name: Maven and official Nacos / PostgreSQL 16
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    concurrency:
-      group: nacos-postgresql-release-${{ github.event.inputs.tag || github.ref_name }}
-      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     services:
       postgres:
         image: postgres:16
@@ -36,329 +38,294 @@ jobs:
           POSTGRES_USER: nacos
           POSTGRES_PASSWORD: nacos
           POSTGRES_DB: nacos
-        ports:
-          - 5432:5432
+        ports: ['5432:5432']
         options: >-
           --health-cmd="pg_isready -U nacos -d nacos"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-          --health-start-period=10s
-    outputs:
-      tag: ${{ steps.release.outputs.tag }}
+          --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
-      - name: Resolve and validate release tag
-        id: release
+      - uses: actions/checkout@v4
+      - name: Validate release version
+        id: version
         env:
-          REQUESTED_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ ! "$REQUESTED_TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
-            printf 'Invalid release tag: %s\n' "$REQUESTED_TAG" >&2
-            exit 1
-          fi
-          printf 'tag=%s\n' "$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Temurin JDK 17
-        uses: actions/setup-java@v4
+          test "$RELEASE_TAG" = "v$PLUGIN_VERSION"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          for script in scripts/*.sh distribution/*.sh; do bash -n "$script"; done
+          git diff --check
+          bash distribution/test-start-pg.sh
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
-
-      - name: Install JSON assertion tool
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends jq postgresql-client
-
-      - name: Run Maven unit and integration tests
-        # The Java tests use zonky embedded-postgres, not the service container.
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=8 clean verify; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            printf 'Maven attempt %s failed; retrying after a short delay.\n' "$attempt" >&2
-            sleep 20
-          done
-
-      - name: Initialize PostgreSQL 16 for Nacos
+      - name: Install integration clients
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends jq postgresql-client
+      - name: Maven tests with real embedded PostgreSQL
+        run: mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=8 clean verify
+      - name: Initialize fresh PostgreSQL 16
         env:
           PGPASSWORD: nacos
-        run: |
-          set -euo pipefail
-          psql -h 127.0.0.1 -p 5432 -U nacos -d nacos -v ON_ERROR_STOP=1 \
-            --file "$SCHEMA_PATH"
-
-      - name: Download official Nacos and start it with the built plugin
+        run: psql -h 127.0.0.1 -U nacos -d nacos -v ON_ERROR_STOP=1 --file "$SCHEMA_PATH"
+      - name: Test official Nacos with the built plugin
         env:
-          # Public alibaba/nacos asset; authentication avoids API rate limits.
           GH_TOKEN: ${{ github.token }}
           NACOS_DB_URL: jdbc:postgresql://127.0.0.1:5432/nacos
           NACOS_DB_USER: nacos
           NACOS_DB_PASSWORD: nacos
           VERIFY_WORK_ROOT: ${{ runner.temp }}/nacos-built
-          VERIFY_ARTIFACT_START_ONLY: 'true'
-          NACOS_HOME: ${{ runner.temp }}/nacos-built/nacos-server/nacos
-        run: |
-          set -euo pipefail
-          test -s "nacos-postgresql-datasource-plugin-ext/target/$ARTIFACT_NAME"
-          bash scripts/verify-artifact.sh \
-            "$GITHUB_WORKSPACE/nacos-postgresql-datasource-plugin-ext/target/$ARTIFACT_NAME"
-
-      - name: Verify built artifact through Nacos CRUD and history
-        env:
-          NACOS_HOME: ${{ runner.temp }}/nacos-built/nacos-server/nacos
-          VERIFY_TEST_ID: built-${{ steps.release.outputs.tag }}-${{ github.run_id }}
-          VERIFY_READY_TIMEOUT: '180'
-        run: bash scripts/verify-nacos.sh
-
-      - name: Stop first Nacos instance
+          VERIFY_TEST_ID: built-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash scripts/verify-artifact.sh "$GITHUB_WORKSPACE/nacos-postgresql-datasource-plugin-ext/target/$ARTIFACT_NAME"
+      - name: Stop official Nacos
         if: always()
         run: |
-          set -euo pipefail
-          if [[ -f "$RUNNER_TEMP/nacos-built/nacos-server/nacos/bin/shutdown.sh" ]]; then
+          if test -f "$RUNNER_TEMP/nacos-built/nacos-server/nacos/bin/shutdown.sh"; then
             bash "$RUNNER_TEMP/nacos-built/nacos-server/nacos/bin/shutdown.sh" || true
           fi
-
-      - name: Assemble release assets and verification notes
-        if: success()
+      - name: Prepare tested plugin and schema
         run: |
-          set -euo pipefail
-          test -s "nacos-postgresql-datasource-plugin-ext/target/$ARTIFACT_NAME"
-          test -s "$SCHEMA_PATH"
           mkdir -p release-assets
           cp "nacos-postgresql-datasource-plugin-ext/target/$ARTIFACT_NAME" release-assets/
-          cp "$SCHEMA_PATH" "release-assets/$SCHEMA_NAME"
-          {
-            printf 'Nacos PostgreSQL datasource plugin %s\n\n' "${{ steps.release.outputs.tag }}"
-            printf 'Build and initial end-to-end verification\n'
-            printf -- '- Java: Temurin 17; Maven: clean verify (zonky embedded PostgreSQL).\n'
-            printf -- '- Nacos: official alibaba/nacos %s release, standalone mode.\n' "$NACOS_VERSION"
-            printf -- '- Database: PostgreSQL 16; schema initialized from %s.\n' "$SCHEMA_NAME"
-            printf -- '- Plugin: %s loaded from the Nacos plugins directory.\n' "$ARTIFACT_NAME"
-            printf -- '- API: v2 formal publish/get/update/delete and beta gray publish/get/delete.\n'
-            printf -- '- History: v1 accurate search, I/U/D rows, formal/gray publishType, grayName, extInfo.\n'
-            printf -- '- Logs: MapperManager/PostgreSQL/JDBC exception scan passed.\n\n'
-            printf 'The separate verify-release job downloads these actual release assets, checks SHA256SUMS,\n'
-            printf 'and repeats the complete Nacos verification using the downloaded JAR in a fresh database.\n'
-          } > release-assets/VERIFICATION.md
-          (cd release-assets && sha256sum "$ARTIFACT_NAME" "$SCHEMA_NAME" VERIFICATION.md > SHA256SUMS)
-          (cd release-assets && sha256sum --check --strict SHA256SUMS)
-
-      - name: Create or update the requested GitHub Release
-        if: success()
-        id: publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: tffinder/nacos-postgresql-datasource-plugin
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            # Retry after a partial publish: replace only this tag's named assets.
-            gh release upload "$RELEASE_TAG" \
-              --repo "$GH_REPO" \
-              --clobber \
-              release-assets/"$ARTIFACT_NAME" \
-              release-assets/"$SCHEMA_NAME" \
-              release-assets/SHA256SUMS \
-              release-assets/VERIFICATION.md
-          else
-            gh release create "$RELEASE_TAG" \
-              --repo "$GH_REPO" \
-              --target "${{ github.sha }}" \
-              --title "Nacos PostgreSQL datasource plugin $RELEASE_TAG" \
-              --notes-file release-assets/VERIFICATION.md \
-              release-assets/"$ARTIFACT_NAME" \
-              release-assets/"$SCHEMA_NAME" \
-              release-assets/SHA256SUMS \
-              release-assets/VERIFICATION.md
-          fi
-          gh release view "$RELEASE_TAG" --repo "$GH_REPO" \
-            --json url,tagName --jq '"Published release: \(.tagName) -> \(.url)"'
-
-      - name: Upload redacted failure logs
-        if: failure()
-        uses: actions/upload-artifact@v4
+          cp "$SCHEMA_PATH" release-assets/nacos-pg.sql
+          (cd release-assets && sha256sum "$ARTIFACT_NAME" nacos-pg.sql > PLUGIN-SHA256SUMS)
+      - uses: actions/upload-artifact@v4
         with:
-          name: test-and-build-logs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            **/target/surefire-reports/*.txt
-            **/target/surefire-reports/*.xml
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Collect redacted Nacos failure logs
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/failure-logs"
-          if [[ -d "$RUNNER_TEMP/nacos-built/nacos-server/nacos/logs" ]]; then
-            shopt -s nullglob globstar
-            for source in "$RUNNER_TEMP"/nacos-built/nacos-server/nacos/logs/**/*.log \
-                          "$RUNNER_TEMP"/nacos-built/nacos-server/nacos/logs/**/*.out; do
-              relative="${source#"$RUNNER_TEMP/nacos-built/nacos-server/nacos/logs/"}"
-              destination="$RUNNER_TEMP/failure-logs/${relative//\//_}"
-              # Only selected .log/.out files enter this collection. Remove common
-              # credential/token forms; never collect application.properties,
-              # HTTP response bodies, command traces, or whole workspace archives.
-              sed -E \
-                -e 's/((access_?token|id_?token|refresh_?token|authorization|password|passwd|db\.password[^=[:space:]]*)[=:])[[:space:]]*[^[:space:],;&]+/\1[REDACTED]/Ig' \
-                -e 's/("?(access_?token|id_?token|refresh_?token|password|passwd|authorization|secret)"?[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
-                -e 's/(Bearer )[A-Za-z0-9._~+\/-]+=*/\1[REDACTED]/g' \
-                "$source" > "$destination"
-            done
-          fi
-
-      - name: Upload redacted Nacos logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nacos-built-logs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/failure-logs
-          if-no-files-found: ignore
+          name: tested-plugin
+          path: release-assets/
           retention-days: 7
+      - name: Collect failure diagnostics
+        if: failure()
+        run: bash scripts/collect-ci-logs.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-diagnostics
+          path: |
+            ${{ runner.temp }}/diagnostics/
+            **/target/surefire-reports/*.txt
+          if-no-files-found: ignore
 
-  verify-release:
-    name: Verify downloaded Release assets against a fresh database
-    needs: test-and-build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    concurrency:
-      group: nacos-postgresql-verify-${{ needs.test-and-build.outputs.tag }}
-      cancel-in-progress: false
+  distributions:
+    name: Package and test native ${{ matrix.arch }} binary and image
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: nacos
           POSTGRES_PASSWORD: nacos
-          POSTGRES_DB: nacos-release
-        ports:
-          - 5432:5432
+          POSTGRES_DB: nacos
+        ports: ['5432:5432']
         options: >-
-          --health-cmd="pg_isready -U nacos -d nacos-release"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
-          --health-start-period=10s
+          --health-cmd="pg_isready -U nacos -d nacos"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NACOS_DB_URL: jdbc:postgresql://127.0.0.1:5432/nacos
+      NACOS_DB_USER: nacos
+      NACOS_DB_PASSWORD: nacos
     steps:
-      - name: Check out verification script
-        uses: actions/checkout@v4
-
-      - name: Set up Temurin JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Install JSON and PostgreSQL clients
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends jq postgresql-client
-
-      - name: View and download the just-published Release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: tffinder/nacos-postgresql-datasource-plugin
-          RELEASE_TAG: ${{ needs.test-and-build.outputs.tag }}
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9A-Za-z._-]+$ ]]
-          mkdir -p "$RUNNER_TEMP/downloaded-release"
-          gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json assets,tagName,url \
-            --jq '"Release under test: \(.tagName) -> \(.url)"'
-          gh release download "$RELEASE_TAG" --repo "$GH_REPO" \
-            --dir "$RUNNER_TEMP/downloaded-release" \
-            --pattern "$ARTIFACT_NAME" \
-            --pattern "$SCHEMA_NAME" \
-            --pattern SHA256SUMS \
-            --pattern VERIFICATION.md
-          test -s "$RUNNER_TEMP/downloaded-release/$ARTIFACT_NAME"
-          test -s "$RUNNER_TEMP/downloaded-release/$SCHEMA_NAME"
-          test -s "$RUNNER_TEMP/downloaded-release/SHA256SUMS"
-          test -s "$RUNNER_TEMP/downloaded-release/VERIFICATION.md"
-
-      - name: Verify downloaded artifact checksums and package identity
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/downloaded-release"
-          sha256sum --check --strict SHA256SUMS
-          unzip -p "$ARTIFACT_NAME" META-INF/services/com.alibaba.nacos.plugin.datasource.mapper.Mapper \
-            | grep -Fx 'com.alibaba.nacos.plugin.datasource.impl.postgresql.HistoryConfigInfoMapperByPostgresql'
-          unzip -p "$ARTIFACT_NAME" META-INF/services/com.alibaba.nacos.plugin.datasource.dialect.DatabaseDialect \
-            | grep -Fx 'com.alibaba.nacos.plugin.datasource.dialect.PostgresqlDatabaseDialect'
-
-      - name: Initialize the fresh Release verification database
+          name: tested-plugin
+          path: release-assets
+      - name: Install packaging and verification clients
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends jq postgresql-client unzip curl ca-certificates
+      - name: Verify plugin inputs and initialize fresh database
         env:
           PGPASSWORD: nacos
         run: |
-          set -euo pipefail
-          psql -h 127.0.0.1 -p 5432 -U nacos -d nacos-release -v ON_ERROR_STOP=1 \
-            --file "$RUNNER_TEMP/downloaded-release/$SCHEMA_NAME"
-
-      - name: Start Nacos with the downloaded plugin JAR
+          (cd release-assets && sha256sum --check --strict PLUGIN-SHA256SUMS)
+          psql -h 127.0.0.1 -U nacos -d nacos -v ON_ERROR_STOP=1 --file release-assets/nacos-pg.sql
+      - name: Package Nacos, PG plugin and architecture-specific JRE 17
         env:
           GH_TOKEN: ${{ github.token }}
-          NACOS_DB_URL: jdbc:postgresql://127.0.0.1:5432/nacos-release
-          NACOS_DB_USER: nacos
-          NACOS_DB_PASSWORD: nacos
-          VERIFY_WORK_ROOT: ${{ runner.temp }}/nacos-release
-          VERIFY_ARTIFACT_START_ONLY: 'true'
-          NACOS_HOME: ${{ runner.temp }}/nacos-release/nacos-server/nacos
-        run: bash scripts/verify-artifact.sh "$RUNNER_TEMP/downloaded-release/$ARTIFACT_NAME"
-
-      - name: Repeat full Nacos verification using the downloaded Release JAR
+        run: bash distribution/package.sh '${{ matrix.arch }}' "release-assets/$ARTIFACT_NAME" release-assets/nacos-pg.sql "$RUNNER_TEMP/package"
+      - name: Test extracted binary archive natively
         env:
-          NACOS_HOME: ${{ runner.temp }}/nacos-release/nacos-server/nacos
-          VERIFY_TEST_ID: downloaded-release-${{ needs.test-and-build.outputs.tag }}-${{ github.run_id }}
-          VERIFY_READY_TIMEOUT: '180'
-        run: bash scripts/verify-nacos.sh
+          EXPECTED_PLUGIN_JAR: release-assets/${{ env.ARTIFACT_NAME }}
+          EXPECTED_SCHEMA: release-assets/nacos-pg.sql
+        run: bash scripts/verify-distribution.sh binary "$RUNNER_TEMP/package/nacos-postgresql-$PLUGIN_VERSION-linux-${{ matrix.arch }}.tar.gz" '${{ matrix.arch }}' 'binary-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}'
+      - name: Build image from the pristine packaged tree
+        run: |
+          docker build --platform 'linux/${{ matrix.arch }}' --build-arg 'TARGETARCH=${{ matrix.arch }}' \
+            --tag "nacos-postgresql:$PLUGIN_VERSION-${{ matrix.arch }}" \
+            --file distribution/Dockerfile "$RUNNER_TEMP/package"
+      - name: Test image natively with PostgreSQL
+        env:
+          EXPECTED_PLUGIN_JAR: release-assets/${{ env.ARTIFACT_NAME }}
+          EXPECTED_SCHEMA: release-assets/nacos-pg.sql
+        run: bash scripts/verify-distribution.sh image "nacos-postgresql:$PLUGIN_VERSION-${{ matrix.arch }}" '${{ matrix.arch }}' 'image-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}'
+      - name: Export offline image and tested binary archive
+        run: |
+          mkdir -p distribution-assets
+          cp "$RUNNER_TEMP/package/nacos-postgresql-$PLUGIN_VERSION-linux-${{ matrix.arch }}.tar.gz" distribution-assets/
+          docker save "nacos-postgresql:$PLUGIN_VERSION-${{ matrix.arch }}" | gzip -1 > "distribution-assets/nacos-postgresql-$PLUGIN_VERSION-image-${{ matrix.arch }}.tar.gz"
+          cp "$RUNNER_TEMP/package/nacos/BUNDLE-METADATA.json" "distribution-assets/BUNDLE-METADATA-${{ matrix.arch }}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-distribution-${{ matrix.arch }}
+          path: distribution-assets/
+          compression-level: 0
+          retention-days: 7
+      - name: Collect failure diagnostics
+        if: failure()
+        run: bash scripts/collect-ci-logs.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: distribution-diagnostics-${{ matrix.arch }}
+          path: ${{ runner.temp }}/diagnostics/
+          if-no-files-found: ignore
 
-      - name: Stop Release verification Nacos instance
+  stage-release:
+    name: Upload verified artifacts to draft Release
+    needs: [build, distributions]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-plugin
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tested-distribution-*
+          path: release-assets
+          merge-multiple: true
+      - name: Assemble checksums and verification record
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: bash scripts/stage-release.sh
+        # Only this step may create a draft; it never publishes an unverified draft.
+      - name: Create draft and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft > "$RUNNER_TEMP/release-state"; then
+            test "$(<"$RUNNER_TEMP/release-state")" = true
+          else
+            gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+              --title "Nacos 2.5.5 + PostgreSQL $PLUGIN_VERSION (amd64 / arm64)" \
+              --notes-file release-assets/VERIFICATION.md
+          fi
+          gh release upload "$RELEASE_TAG" --clobber release-assets/*
+
+  verify-release:
+    name: Recheck downloaded Release JAR, binary and image (${{ matrix.arch }})
+    needs: [build, stage-release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nacos
+          POSTGRES_PASSWORD: nacos
+          POSTGRES_DB: nacos
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U nacos -d nacos"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NACOS_DB_URL: jdbc:postgresql://127.0.0.1:5432/nacos
+      NACOS_DB_USER: nacos
+      NACOS_DB_PASSWORD: nacos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install verification clients
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends jq postgresql-client unzip
+      - name: Download actual Release assets and verify checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p downloaded-release
+          gh release download "$RELEASE_TAG" --dir downloaded-release \
+            --pattern "$ARTIFACT_NAME" --pattern nacos-pg.sql --pattern SHA256SUMS \
+            --pattern VERIFICATION.md --pattern DISTRIBUTION-README.md \
+            --pattern "BUNDLE-METADATA-${{ matrix.arch }}.json" \
+            --pattern "nacos-postgresql-$PLUGIN_VERSION-linux-${{ matrix.arch }}.tar.gz" \
+            --pattern "nacos-postgresql-$PLUGIN_VERSION-image-${{ matrix.arch }}.tar.gz"
+          for file in "$ARTIFACT_NAME" nacos-pg.sql SHA256SUMS VERIFICATION.md DISTRIBUTION-README.md \
+            "BUNDLE-METADATA-${{ matrix.arch }}.json" \
+            "nacos-postgresql-$PLUGIN_VERSION-linux-${{ matrix.arch }}.tar.gz" \
+            "nacos-postgresql-$PLUGIN_VERSION-image-${{ matrix.arch }}.tar.gz"; do test -s "downloaded-release/$file"; done
+          (cd downloaded-release && sha256sum --check --strict --ignore-missing SHA256SUMS)
+          unzip -p "downloaded-release/$ARTIFACT_NAME" META-INF/services/com.alibaba.nacos.plugin.datasource.mapper.Mapper \
+            | grep -Fx com.alibaba.nacos.plugin.datasource.impl.postgresql.HistoryConfigInfoMapperByPostgresql
+          PGPASSWORD=nacos psql -h 127.0.0.1 -U nacos -d nacos -v ON_ERROR_STOP=1 --file downloaded-release/nacos-pg.sql
+      - name: Test downloaded standalone plugin in official Nacos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_WORK_ROOT: ${{ runner.temp }}/nacos-downloaded
+          VERIFY_TEST_ID: release-jar-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash scripts/verify-artifact.sh "$GITHUB_WORKSPACE/downloaded-release/$ARTIFACT_NAME"
+      - name: Stop official Nacos
         if: always()
         run: |
-          set -euo pipefail
-          if [[ -f "$RUNNER_TEMP/nacos-release/nacos-server/nacos/bin/shutdown.sh" ]]; then
-            bash "$RUNNER_TEMP/nacos-release/nacos-server/nacos/bin/shutdown.sh" || true
+          if test -f "$RUNNER_TEMP/nacos-downloaded/nacos-server/nacos/bin/shutdown.sh"; then
+            bash "$RUNNER_TEMP/nacos-downloaded/nacos-server/nacos/bin/shutdown.sh" || true
           fi
-
-      - name: Collect redacted Release verification failure logs
+      - name: Test downloaded binary natively
+        env:
+          EXPECTED_PLUGIN_JAR: downloaded-release/${{ env.ARTIFACT_NAME }}
+          EXPECTED_SCHEMA: downloaded-release/nacos-pg.sql
+        run: bash scripts/verify-distribution.sh binary "downloaded-release/nacos-postgresql-$PLUGIN_VERSION-linux-${{ matrix.arch }}.tar.gz" '${{ matrix.arch }}' 'release-binary-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}'
+      - name: Load and test downloaded offline image natively
+        env:
+          EXPECTED_PLUGIN_JAR: downloaded-release/${{ env.ARTIFACT_NAME }}
+          EXPECTED_SCHEMA: downloaded-release/nacos-pg.sql
+        run: bash scripts/verify-distribution.sh image "downloaded-release/nacos-postgresql-$PLUGIN_VERSION-image-${{ matrix.arch }}.tar.gz" '${{ matrix.arch }}' 'release-image-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}'
+      - name: Collect failure diagnostics
         if: failure()
-        shell: bash
+        run: bash scripts/collect-ci-logs.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: release-diagnostics-${{ matrix.arch }}
+          path: ${{ runner.temp }}/diagnostics/
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish Release after both downloaded architectures pass
+    needs: [build, verify-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish verified Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/release-failure-logs"
-          if [[ -d "$RUNNER_TEMP/nacos-release/nacos-server/nacos/logs" ]]; then
-            shopt -s nullglob globstar
-            for source in "$RUNNER_TEMP"/nacos-release/nacos-server/nacos/logs/**/*.log \
-                          "$RUNNER_TEMP"/nacos-release/nacos-server/nacos/logs/**/*.out; do
-              relative="${source#"$RUNNER_TEMP/nacos-release/nacos-server/nacos/logs/"}"
-              destination="$RUNNER_TEMP/release-failure-logs/${relative//\//_}"
-              sed -E \
-                -e 's/((access_?token|id_?token|refresh_?token|authorization|password|passwd|db\.password[^=[:space:]]*)[=:])[[:space:]]*[^[:space:],;&]+/\1[REDACTED]/Ig' \
-                -e 's/("?(access_?token|id_?token|refresh_?token|password|passwd|authorization|secret)"?[[:space:]]*:[[:space:]]*")[^"]+"/\1[REDACTED]"/Ig' \
-                -e 's/(Bearer )[A-Za-z0-9._~+\/-]+=*/\1[REDACTED]/g' \
-                "$source" > "$destination"
-            done
-          fi
-
-      - name: Upload redacted Release verification logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nacos-release-logs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/release-failure-logs
-          if-no-files-found: ignore
-          retention-days: 7
+          gh release edit "$RELEASE_TAG" --draft=false --latest
+          gh release view "$RELEASE_TAG" --json tagName,url,isDraft,assets

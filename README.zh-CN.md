@@ -18,10 +18,23 @@
 ## 相对旧版插件的修复
 
 - 直接使用 Nacos 2.5.5 公开 SPI，不再依赖 Maven Central 工件中不存在的 MySQL Mapper 实现类，也不再要求先构建整套 Nacos。
-- 修复灰度配置导出中的 MySQL 分页语法，补齐历史记录 `ext_info`、`publish_type`、`gray_name` 字段。
+- 修复灰度配置导出中的MySQL分页语法，补齐历史记录`ext_info`、`publish_type`、`gray_name`字段；所有历史读取统一去除旧库`CHAR(10)`操作码的补空格，并修复下一条历史记录的灰度名称筛选。
 - 修复配置模糊搜索中缺失的 `group_id LIKE ?` 占位符，正确处理 `NEED_CONTENT=false`。
 - 为偏移分页增加稳定排序，修正容量表及标签查询的 PostgreSQL 语法。
 - 建库脚本不包含 `DROP TABLE`，已有同名表时会失败而不是清除数据。
+
+## 内置PG插件的Nacos二进制包与离线镜像
+
+[v2.5.5.1 Release](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases/tag/v2.5.5.1)同时提供以下完整发行包：
+
+| 架构 | Linux二进制包（内置Java 17） | Docker离线镜像（使用`docker load`导入） |
+| --- | --- | --- |
+| amd64 / x86_64 | `nacos-postgresql-2.5.5.1-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.1-image-amd64.tar.gz` |
+| arm64 / aarch64 | `nacos-postgresql-2.5.5.1-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.1-image-arm64.tar.gz` |
+
+均内置官方Nacos 2.5.5、本项目PG插件、建库SQL及对应架构的Eclipse Temurin JRE 17，PostgreSQL使用外部数据库。下载后先验证`SHA256SUMS`；二进制包适用于使用glibc的Linux，解压后无需另装Java。两个架构在各自原生runner上分别完成二进制和镜像测试，上传后再下载实际Release附件复验，通过后公开发布。来源、运行时版本和校验值记录在每个架构的元数据JSON中。
+
+数据库初始化、环境变量、二进制启动、离线镜像导入、鉴权及集群配置见[发行包说明](distribution/README.md)。
 
 ## 安装
 
@@ -55,7 +68,7 @@ mvn -B -ntp clean verify
 
 测试会启动真正的嵌入式 PostgreSQL，执行建库脚本、发现 SPI，并对配置查询、灰度导出、历史元数据及清理、标签和容量表 SQL 做实际数据库验证，而不是仅比较 SQL 字符串。
 
-GitHub Actions 还会启动官方 Nacos 2.5.5，连接 PostgreSQL 16，验证健康检查及配置发布、读取、修改、历史和删除；通过后才发布 Release。随后另一个任务下载已发布的附件、验证校验和，并使用该附件重新执行 Nacos 验证。
+GitHub Actions启动官方Nacos 2.5.5连接PostgreSQL 16，验证正式配置CRUD、beta灰度CRUD、历史列表及详情的内容/MD5/元数据和异常日志。amd64与arm64使用各自原生runner验证二进制包与镜像；附件上传草稿Release后，两种架构分别重新下载实际附件、校验SHA256和包身份，并以下载的独立JAR、二进制包、离线镜像在新数据库上重复完整测试。全部通过才公开发布Release。
 
 ## 近期版本与相关插件调研
 

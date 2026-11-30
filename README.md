@@ -25,9 +25,22 @@ The upstream 2.5.x.1 source was not sufficient for a reproducible Nacos 2.5.5 in
 - Gray configuration dumps no longer emit MySQL `LIMIT offset,count` syntax.
 - Base configuration search restores its missing `group_id LIKE ?` placeholder.
 - `NEED_CONTENT=false` really omits `content`; stable `ORDER BY id` is used for offset pagination.
-- History list SQL returns `ext_info`, `publish_type` and `gray_name`, required by Nacos 2.5.5's `HISTORY_ROW_MAPPER`.
+- History list SQL returns `ext_info`, `publish_type` and `gray_name`, required by Nacos 2.5.5's `HISTORY_ROW_MAPPER`. All history reads normalize legacy `CHAR(10)` operation codes, and next-history queries filter the requested gray name.
 - Group-capacity SQL uses PostgreSQL quoting and dialect pagination; tag pagination has deterministic ordering.
 - The schema contains no `DROP TABLE` statements.
+
+## Bundled Nacos binaries and offline images
+
+The [v2.5.5.1 Release](https://github.com/tffinder/nacos-postgresql-datasource-plugin/releases/tag/v2.5.5.1) includes these complete community bundles:
+
+| CPU | Linux binary archive (Java 17 included) | Docker offline image (`docker load`) |
+| --- | --- | --- |
+| amd64 / x86_64 | `nacos-postgresql-2.5.5.1-linux-amd64.tar.gz` | `nacos-postgresql-2.5.5.1-image-amd64.tar.gz` |
+| arm64 / aarch64 | `nacos-postgresql-2.5.5.1-linux-arm64.tar.gz` | `nacos-postgresql-2.5.5.1-image-arm64.tar.gz` |
+
+Each contains official Nacos 2.5.5, this PostgreSQL plugin, its schema and an architecture-specific Eclipse Temurin JRE 17. PostgreSQL runs separately. Download `SHA256SUMS` and verify the files before extraction or `docker load`. The binary runs on Linux with glibc; it requires no separately installed Java. Native amd64 and arm64 runners test the binaries and images, then re-download the Release assets and test them again before publication. The package metadata records upstream URLs, versions and SHA-256 values.
+
+See [distribution setup and startup instructions](distribution/README.md) for database initialization, environment variables, image loading, authentication and cluster mode.
 
 ## Install
 
@@ -61,7 +74,7 @@ mvn -B -ntp clean verify
 
 The JUnit suite starts a real embedded PostgreSQL instance, initializes the shipped schema, discovers the SPI implementations and executes mapper SQL for configuration CRUD/search, gray dumps, history metadata/cleanup, tags and group capacity. It does not use H2 or SQL-string-only assertions. On Windows the test runtime may need an accessible temporary directory; GitHub Actions runs it on Ubuntu.
 
-The GitHub Actions workflow additionally downloads the official Nacos 2.5.5 distribution, installs the built JAR, starts Nacos with PostgreSQL 16, verifies health and configuration publish/get/update/history/delete, and only then publishes a tag Release. Its verification job downloads the **published** asset, verifies its checksum and repeats the Nacos test with that downloaded JAR.
+The GitHub Actions workflow additionally downloads official Nacos 2.5.5 and runs formal CRUD, beta CRUD, history list/detail content and MD5, and log checks against PostgreSQL 16. It tests bundled binaries and images on native amd64 and arm64 runners. After uploading assets to a draft Release, both architectures download the actual assets, verify checksums and package identity, and repeat integration with the downloaded JAR, extracted binary and loaded offline image against a fresh database. Only then is the Release published.
 
 ## Project layout
 

@@ -168,7 +168,7 @@ CREATE TABLE his_config_info (
                                  gmt_modified TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                                  src_user TEXT,
                                  src_ip VARCHAR(50),
-                                 op_type CHAR(10),
+                                 op_type VARCHAR(10),
                                  tenant_id VARCHAR(128) NOT NULL DEFAULT '',
                                  encrypted_data_key VARCHAR(1024) NOT NULL DEFAULT '',
                                  publish_type VARCHAR(50) DEFAULT 'formal',

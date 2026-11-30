@@ -7,3 +7,6 @@ target/
 dependency-reduced-pom.xml
 release-artifacts/
 nacos-runtime/
+downloaded-release/
+.ci-tools/
+.ci-logs-*/
